@@ -169,13 +169,31 @@ class ControllerInputProcessor {
         for (axisId in AXES_TO_CHECK) {
             val rawValue = event.getAxisValue(axisId)
 
-            if (axisId == MotionEvent.AXIS_LTRIGGER) {
-                if (abs(rawValue) > TRIGGER_ENGAGE_THRESHOLD) state.hasAnalogL2 = true
-                else if (!state.hasAnalogL2) continue
-            }
-            if (axisId == MotionEvent.AXIS_RTRIGGER) {
-                if (abs(rawValue) > TRIGGER_ENGAGE_THRESHOLD) state.hasAnalogR2 = true
-                else if (!state.hasAnalogR2) continue
+            when (axisId) {
+                MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE -> {
+                    if (abs(rawValue) > TRIGGER_ENGAGE_THRESHOLD) {
+                        state.hasAnalogL2 = true
+                        // A digital L2 fallback value must not mask the analog brake axis.
+                        if (axisId == MotionEvent.AXIS_BRAKE && state.axisLTrigger != 0f) {
+                            state.axisLTrigger = 0f
+                            stateChanged = true
+                        }
+                    } else if (!state.hasAnalogL2) {
+                        continue
+                    }
+                }
+                MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS -> {
+                    if (abs(rawValue) > TRIGGER_ENGAGE_THRESHOLD) {
+                        state.hasAnalogR2 = true
+                        // A digital R2 fallback value must not mask the analog gas axis.
+                        if (axisId == MotionEvent.AXIS_GAS && state.axisRTrigger != 0f) {
+                            state.axisRTrigger = 0f
+                            stateChanged = true
+                        }
+                    } else if (!state.hasAnalogR2) {
+                        continue
+                    }
+                }
             }
 
             if (updateAxisField(state, axisId, rawValue)) {
@@ -258,7 +276,11 @@ class ControllerInputProcessor {
     }
 
     private fun updateAxisField(state: PhysicalDeviceState, axisId: Int, value: Float): Boolean {
-        val effectiveValue = if (abs(value) < ANALOG_DEADZONE) 0f else value
+        val effectiveValue = when (axisId) {
+            MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ ->
+                if (abs(value) < ANALOG_DEADZONE) 0f else value
+            else -> value
+        }
         fun isChanged(current: Float): Boolean = abs(current - effectiveValue) > 0.01f
 
         return when (axisId) {

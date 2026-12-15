@@ -43,7 +43,8 @@ data class ConnectionUiState(
 ) {
     val isIpValid: Boolean get() = ipAddress.matches(IP_REGEX.toRegex())
     val isPortValid: Boolean get() = port.toIntOrNull() in 1..65535
-    val isReadyToConnect: Boolean get() = if (isManualMode) isIpValid && isPortValid else selectedServer != null
+    val isReadyToConnect: Boolean
+        get() = isIpValid && isPortValid && (isManualMode || selectedServer != null)
 
     companion object {
         private const val IP_REGEX = "^((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\\.){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$"
@@ -235,7 +236,7 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
 
     fun startRelay() {
         val st = _uiState.value
-        if (!st.isIpValid || !st.isPortValid) return
+        if (!st.isReadyToConnect) return
         userPreferences.saveConnectionDetails(st.ipAddress, st.port)
         discoveryClient.stopDiscovery()
         relayClient.start(st.ipAddress, st.port.toInt())
@@ -252,7 +253,7 @@ class ControllerViewModel(application: Application) : AndroidViewModel(applicati
 
     override fun onCleared() {
         super.onCleared()
-        stopRelay()
+        relayClient.stop()
         discoveryClient.stopDiscovery()
     }
 }

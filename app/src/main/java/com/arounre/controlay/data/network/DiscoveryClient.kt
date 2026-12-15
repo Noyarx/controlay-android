@@ -33,44 +33,72 @@ class DiscoveryClient(private val coroutineScope: CoroutineScope) {
     private val _receivers = MutableStateFlow<List<ReceiverInfo>>(emptyList())
     val receivers = _receivers.asStateFlow()
 
+    private val socketLock = Any()
+
+    @Volatile
+    private var discoveryGeneration = 0
+
+    @Volatile
     private var discoveryJob: Job? = null
+
+    @Volatile
     private var prunerJob: Job? = null
+
+    @Volatile
     private var socket: DatagramSocket? = null
 
     fun startDiscovery() {
-        if (discoveryJob?.isActive == true) return
+        synchronized(socketLock) {
+            if (discoveryJob?.isActive == true) return
 
-        discoveryJob = coroutineScope.launch(Dispatchers.IO) {
-            runListenerLoop()
-        }
+            val generation = ++discoveryGeneration
+            discoveryJob = coroutineScope.launch(Dispatchers.IO) {
+                runListenerLoop(generation)
+            }
 
-        prunerJob = coroutineScope.launch(Dispatchers.Default) {
-            runPrunerLoop()
+            prunerJob = coroutineScope.launch(Dispatchers.Default) {
+                runPrunerLoop(generation)
+            }
         }
     }
 
-    private fun CoroutineScope.runListenerLoop() {
+    private fun CoroutineScope.runListenerLoop(generation: Int) {
+        var localSocket: DatagramSocket? = null
         try {
-            socket = DatagramSocket(null).apply {
+            val newSocket = DatagramSocket(null).apply {
                 reuseAddress = true
                 bind(InetSocketAddress(DISCOVERY_PORT))
             }
+            localSocket = newSocket
+
+            val accepted = synchronized(socketLock) {
+                if (generation == discoveryGeneration) {
+                    socket = newSocket
+                    true
+                } else {
+                    false
+                }
+            }
+            if (!accepted) return
+
             Log.i(TAG, "Discovery listener started on port $DISCOVERY_PORT")
 
             val buffer = ByteArray(1024)
 
-            while (isActive) {
+            while (isActive && generation == discoveryGeneration) {
                 val packet = DatagramPacket(buffer, buffer.size)
-                socket?.receive(packet)
+                newSocket.receive(packet)
+
+                if (generation != discoveryGeneration) break
 
                 try {
-                    val jsonStr = String(packet.data, 0, packet.length)
+                    val jsonStr = String(packet.data, 0, packet.length, Charsets.UTF_8)
                     val json = JSONObject(jsonStr)
                     val name = json.optString("name", "Unknown Receiver")
                     val targetPort = json.optInt("port", 0)
                     val ip = packet.address.hostAddress
 
-                    if (targetPort > 0 && ip != null) {
+                    if (targetPort in 1..65535 && ip != null) {
                         val info = ReceiverInfo(name, ip, targetPort, System.currentTimeMillis())
 
                         val uniqueKey = "$ip:$targetPort"
@@ -84,16 +112,23 @@ class DiscoveryClient(private val coroutineScope: CoroutineScope) {
                 }
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Discovery error: ${e.message}")
+            if (isActive && generation == discoveryGeneration) {
+                Log.e(TAG, "Discovery error: ${e.message}")
+            } else {
+                Log.d(TAG, "Discovery listener stopped: ${e.message}")
+            }
         } finally {
-            socket?.close()
-            socket = null
+            localSocket?.close()
+            synchronized(socketLock) {
+                if (socket === localSocket) socket = null
+            }
         }
     }
 
-    private suspend fun CoroutineScope.runPrunerLoop() {
-        while (isActive) {
+    private suspend fun CoroutineScope.runPrunerLoop(generation: Int) {
+        while (isActive && generation == discoveryGeneration) {
             delay(PRUNE_INTERVAL_MS)
+            if (generation != discoveryGeneration) break
             val now = System.currentTimeMillis()
             var changed = false
 
@@ -118,12 +153,15 @@ class DiscoveryClient(private val coroutineScope: CoroutineScope) {
     }
 
     fun stopDiscovery() {
-        discoveryJob?.cancel()
-        prunerJob?.cancel()
-        socket?.close()
-        socket = null
-        discoveryJob = null
-        prunerJob = null
+        synchronized(socketLock) {
+            discoveryGeneration++
+            discoveryJob?.cancel()
+            prunerJob?.cancel()
+            socket?.close()
+            socket = null
+            discoveryJob = null
+            prunerJob = null
+        }
 
         knownReceivers.clear()
         _receivers.value = emptyList()

@@ -40,11 +40,19 @@ class UdpRelayClient(private val coroutineScope: CoroutineScope) {
     private val slotStateJobs = ConcurrentHashMap<Int, Job>()
     private val slotBatteryJobs = ConcurrentHashMap<Int, Job>()
 
+    @Volatile
     private var udpSocket: DatagramSocket? = null
+
+    @Volatile
     private var targetAddress: InetAddress? = null
+
+    @Volatile
     private var targetPort: Int = 0
+
+    @Volatile
     private var listenerJob: Job? = null
 
+    @Synchronized
     fun start(ipAddress: String, port: Int) {
         if (listenerJob?.isActive == true) return
 
@@ -56,14 +64,18 @@ class UdpRelayClient(private val coroutineScope: CoroutineScope) {
             return
         }
 
+        val newSocket: DatagramSocket
         try {
-            udpSocket = DatagramSocket()
-            targetAddress = address
-            targetPort = port
+            newSocket = DatagramSocket()
         } catch (e: Exception) {
             coroutineScope.launch { _status.emit(RelayStatus.Error("Socket Error: ${e.message}")) }
             return
         }
+
+        udpSocket?.close()
+        udpSocket = newSocket
+        targetAddress = address
+        targetPort = port
 
         coroutineScope.launch { _status.emit(RelayStatus.Relaying(ipAddress, port)) }
         Log.i(TAG, "Relay started to $ipAddress:$port")
@@ -72,13 +84,14 @@ class UdpRelayClient(private val coroutineScope: CoroutineScope) {
     }
 
     private fun startReceiver() {
+        val socket = udpSocket ?: return
+
         listenerJob = coroutineScope.launch(Dispatchers.IO) {
             val buffer = ByteArray(3)
             val packet = DatagramPacket(buffer, buffer.size)
 
             try {
                 while (isActive) {
-                    val socket = udpSocket ?: break
                     socket.receive(packet)
 
                     if (packet.address == targetAddress && packet.length >= 3) {
@@ -94,51 +107,62 @@ class UdpRelayClient(private val coroutineScope: CoroutineScope) {
         }
     }
 
+    @Synchronized
     fun sendState(state: ControllerState) {
-        if (targetAddress == null) return
-        val ch = slotStateChannels.getOrPut(state.slotId) {
-            Channel<ControllerState>(Channel.CONFLATED).also { channel ->
-                slotStateJobs[state.slotId] = coroutineScope.launch(Dispatchers.IO) {
-                    // Unique zero-alloc serializer per thread guarantees lock-free safety
-                    val serializer = RelaySerializer()
-                    val packet = DatagramPacket(ByteArray(0), 0, targetAddress, targetPort)
-                    for (s in channel) {
-                        try {
-                            val socket = udpSocket ?: break
-                            packet.setData(serializer.serializeState(s))
-                            socket.send(packet)
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Failed to send state packet: ${e.message}")
-                        }
+        val address = targetAddress ?: return
+        val port = targetPort
+
+        val ch = slotStateChannels[state.slotId] ?: run {
+            val newChannel = Channel<ControllerState>(Channel.CONFLATED)
+            slotStateChannels[state.slotId] = newChannel
+
+            slotStateJobs[state.slotId] = coroutineScope.launch(Dispatchers.IO) {
+                // Unique zero-alloc serializer per slot coroutine guarantees lock-free safety
+                val serializer = RelaySerializer()
+                val packet = DatagramPacket(ByteArray(0), 0, address, port)
+                for (s in newChannel) {
+                    try {
+                        val socket = udpSocket ?: break
+                        packet.setData(serializer.serializeState(s))
+                        socket.send(packet)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed to send state packet: ${e.message}")
                     }
                 }
             }
+            newChannel
         }
         ch.trySend(state)
     }
 
+    @Synchronized
     fun sendBattery(state: BatteryState) {
-        if (targetAddress == null) return
-        val ch = slotBatteryChannels.getOrPut(state.slotId) {
-            Channel<BatteryState>(Channel.CONFLATED).also { channel ->
-                slotBatteryJobs[state.slotId] = coroutineScope.launch(Dispatchers.IO) {
-                    val serializer = RelaySerializer()
-                    val packet = DatagramPacket(ByteArray(0), 0, targetAddress, targetPort)
-                    for (s in channel) {
-                        try {
-                            val socket = udpSocket ?: break
-                            packet.setData(serializer.serializeBattery(s))
-                            socket.send(packet)
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Failed to send battery packet: ${e.message}")
-                        }
+        val address = targetAddress ?: return
+        val port = targetPort
+
+        val ch = slotBatteryChannels[state.slotId] ?: run {
+            val newChannel = Channel<BatteryState>(Channel.CONFLATED)
+            slotBatteryChannels[state.slotId] = newChannel
+
+            slotBatteryJobs[state.slotId] = coroutineScope.launch(Dispatchers.IO) {
+                val serializer = RelaySerializer()
+                val packet = DatagramPacket(ByteArray(0), 0, address, port)
+                for (s in newChannel) {
+                    try {
+                        val socket = udpSocket ?: break
+                        packet.setData(serializer.serializeBattery(s))
+                        socket.send(packet)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed to send battery packet: ${e.message}")
                     }
                 }
             }
+            newChannel
         }
         ch.trySend(state)
     }
 
+    @Synchronized
     fun removeSlot(slotId: Int) {
         slotStateJobs.remove(slotId)?.cancel()
         slotBatteryJobs.remove(slotId)?.cancel()
@@ -146,14 +170,18 @@ class UdpRelayClient(private val coroutineScope: CoroutineScope) {
         slotBatteryChannels.remove(slotId)?.close()
     }
 
+    @Synchronized
     fun stop() {
         stopInternal()
         coroutineScope.launch { _status.emit(RelayStatus.Stopped) }
     }
 
+    @Synchronized
     private fun stopInternal() {
         slotStateJobs.values.forEach { it.cancel() }
         slotBatteryJobs.values.forEach { it.cancel() }
+        slotStateChannels.values.forEach { it.close() }
+        slotBatteryChannels.values.forEach { it.close() }
         slotStateJobs.clear()
         slotBatteryJobs.clear()
         slotStateChannels.clear()
@@ -165,6 +193,7 @@ class UdpRelayClient(private val coroutineScope: CoroutineScope) {
         udpSocket?.close()
         udpSocket = null
         targetAddress = null
+        targetPort = 0
     }
 
     private fun handleSocketClosure() {

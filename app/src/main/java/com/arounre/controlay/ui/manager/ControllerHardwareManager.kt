@@ -78,7 +78,11 @@ class ControllerHardwareManager(context: Context) {
         val device = inputManager.getInputDevice(deviceId) ?: return null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val batteryState = device.batteryState
-            if (batteryState.isPresent) return (batteryState.capacity * 100).roundToInt()
+            if (batteryState.isPresent) {
+                val capacity = batteryState.capacity
+                if (capacity < 0f) return null
+                return (capacity.coerceIn(0f, 1f) * 100).roundToInt()
+            }
         }
         return null
     }

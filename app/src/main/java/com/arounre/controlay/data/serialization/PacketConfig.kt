@@ -9,7 +9,13 @@ object PacketConfig {
     const val PACKET_TYPE_BATTERY: Byte = 0x02
 
     // Layout: Type (1), SlotId (1), Buttons (2), Triggers (2), Joysticks (8)
-    const val PACKET_SIZE_STATE_BYTES = 14
+    const val PACKET_SIZE_STATE_BASE_BYTES = 14
+
+    // Layout: base state + optional touchpad flag (1)
+    const val PACKET_SIZE_STATE_BYTES = PACKET_SIZE_STATE_BASE_BYTES + 1
+
+    const val STATE_TOUCHPAD_FLAG_OFFSET = PACKET_SIZE_STATE_BASE_BYTES
+    const val TOUCHPAD_FLAG_CLICK: Byte = 0x01
 
     // Layout: Type (1), SlotId (1), ControllerBattery (1), PhoneBattery (1)
     const val PACKET_SIZE_BATTERY_BYTES = 4

@@ -64,7 +64,7 @@ fun AboutDialog(onDismissRequest: () -> Unit) {
                 )
 
                 OutlinedButton(
-                    onClick = { uriHandler.openUri("https://github.com/arounre/controlay-android") },
+                    onClick = { uriHandler.openUri("https://github.com/Noyarx/controlay-android") },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(

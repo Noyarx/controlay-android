@@ -6,6 +6,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.CombinedVibration
 import android.os.VibrationEffect
+import android.util.Log
 import android.view.InputDevice
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -13,8 +14,26 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+data class PointerDeviceInfo(
+    val id: Int,
+    val name: String,
+    val vendorId: Int,
+    val productId: Int,
+    val sources: Int
+) {
+    val isTouchpad: Boolean
+        get() = sources and InputDevice.SOURCE_TOUCHPAD == InputDevice.SOURCE_TOUCHPAD
+
+    val isMouse: Boolean
+        get() = !isTouchpad && (
+            sources and InputDevice.SOURCE_MOUSE == InputDevice.SOURCE_MOUSE ||
+                sources and InputDevice.SOURCE_MOUSE_RELATIVE == InputDevice.SOURCE_MOUSE_RELATIVE
+            )
+}
+
 class ControllerHardwareManager(context: Context) {
 
+    private val TAG = "HardwareManager"
     private val inputManager = context.getSystemService(Context.INPUT_SERVICE) as InputManager
     private val batteryManager = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
 
@@ -38,6 +57,32 @@ class ControllerHardwareManager(context: Context) {
 
         inputManager.registerInputDeviceListener(listener, null)
         trySend(findAllControllerIds())
+
+        awaitClose {
+            inputManager.unregisterInputDeviceListener(listener)
+        }
+    }
+
+    /**
+     * Emits active pointer devices that can be relevant for touchpad relay diagnostics.
+     */
+    val pointerDevicesFlow: Flow<List<PointerDeviceInfo>> = callbackFlow {
+        val listener = object : InputManager.InputDeviceListener {
+            override fun onInputDeviceAdded(deviceId: Int) {
+                trySend(findAllPointerDevices())
+            }
+
+            override fun onInputDeviceRemoved(deviceId: Int) {
+                trySend(findAllPointerDevices())
+            }
+
+            override fun onInputDeviceChanged(deviceId: Int) {
+                trySend(findAllPointerDevices())
+            }
+        }
+
+        inputManager.registerInputDeviceListener(listener, null)
+        trySend(findAllPointerDevices())
 
         awaitClose {
             inputManager.unregisterInputDeviceListener(listener)
@@ -89,6 +134,35 @@ class ControllerHardwareManager(context: Context) {
 
     fun getPhoneBatteryLevel(): Int {
         return batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+    }
+
+    private fun findAllPointerDevices(): List<PointerDeviceInfo> {
+        return inputManager.inputDeviceIds.asSequence()
+            .mapNotNull { id -> inputManager.getInputDevice(id) }
+            .mapNotNull { device ->
+                val sources = device.sources
+                val isTouchpad = sources and InputDevice.SOURCE_TOUCHPAD == InputDevice.SOURCE_TOUCHPAD
+                val isMouse = sources and InputDevice.SOURCE_MOUSE == InputDevice.SOURCE_MOUSE ||
+                    sources and InputDevice.SOURCE_MOUSE_RELATIVE == InputDevice.SOURCE_MOUSE_RELATIVE
+
+                if (!isTouchpad && !isMouse) return@mapNotNull null
+
+                val info = PointerDeviceInfo(
+                    id = device.id,
+                    name = device.name,
+                    vendorId = device.vendorId,
+                    productId = device.productId,
+                    sources = sources
+                )
+                Log.i(
+                    TAG,
+                    "Pointer device id=${info.id} name=${info.name} vendor=${info.vendorId} " +
+                        "product=${info.productId} sources=0x${info.sources.toString(16)} " +
+                        "touchpad=${info.isTouchpad} mouse=${info.isMouse}"
+                )
+                info
+            }
+            .toList()
     }
 
     private fun findAllControllerIds(): List<Int> {

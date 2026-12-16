@@ -42,7 +42,7 @@ fun InfoCard() {
                 style = MaterialTheme.typography.bodyMedium
             )
 
-            val githubRepoUrl = "https://github.com/arounre/controlay"
+            val githubRepoUrl = "https://github.com/Noyarx/controlay"
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

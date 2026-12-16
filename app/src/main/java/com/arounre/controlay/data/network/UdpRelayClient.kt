@@ -171,9 +171,28 @@ class UdpRelayClient(private val coroutineScope: CoroutineScope) {
     }
 
     @Synchronized
-    fun stop() {
+    fun stop(finalState: ControllerState? = null) {
+        if (finalState != null) sendStateDirect(finalState)
+        stopNow()
+    }
+
+    @Synchronized
+    private fun stopNow() {
         stopInternal()
         coroutineScope.launch { _status.emit(RelayStatus.Stopped) }
+    }
+
+    private fun sendStateDirect(state: ControllerState) {
+        val socket = udpSocket ?: return
+        val address = targetAddress ?: return
+        val port = targetPort
+
+        try {
+            val data = RelaySerializer().serializeState(state)
+            socket.send(DatagramPacket(data, data.size, address, port))
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to send final state packet: ${e.message}")
+        }
     }
 
     @Synchronized

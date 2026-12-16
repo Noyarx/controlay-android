@@ -14,6 +14,7 @@ class UserPreferences(context: Context) {
     companion object {
         private const val KEY_IP_ADDRESS = "ip_address"
         private const val KEY_PORT = "port"
+        private const val KEY_TOUCHPAD_RELAY_ENABLED = "touchpad_relay_enabled"
     }
 
     fun saveConnectionDetails(ip: String, port: String) {
@@ -43,5 +44,13 @@ class UserPreferences(context: Context) {
         return (0..3).associateWith { local ->
             prefs.getInt("mapped_slot_$local", local)
         }
+    }
+
+    fun isTouchpadRelayEnabled(): Boolean {
+        return prefs.getBoolean(KEY_TOUCHPAD_RELAY_ENABLED, false)
+    }
+
+    fun setTouchpadRelayEnabled(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_TOUCHPAD_RELAY_ENABLED, enabled) }
     }
 }

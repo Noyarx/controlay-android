@@ -11,7 +11,8 @@ data class ControllerState(
     val stickX: Float = 0f,
     val stickY: Float = 0f,
     val stickZ: Float = 0f,
-    val stickRZ: Float = 0f
+    val stickRZ: Float = 0f,
+    val touchpadClick: Boolean = false
 )
 
 /**

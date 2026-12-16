@@ -30,6 +30,9 @@ class RelaySerializer {
         writeShortLe(out, 10, quantizeJoystick(state.stickZ))
         writeShortLe(out, 12, quantizeJoystick(-state.stickRZ))
 
+        out[PacketConfig.STATE_TOUCHPAD_FLAG_OFFSET] =
+            if (state.touchpadClick) PacketConfig.TOUCHPAD_FLAG_CLICK else 0.toByte()
+
         return out
     }
 

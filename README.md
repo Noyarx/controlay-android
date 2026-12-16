@@ -6,7 +6,7 @@
 
 This is the Android companion app for **Controlay**, a wireless bridge that relays input from your Bluetooth game controller directly to your PC over your local network.
 
-⚠️ **Note:** To use this app, you must also run the [**Controlay PC Receiver**](https://github.com/arounre/controlay) on your Windows machine.
+⚠️ **Note:** To use this app, you must also run the [**Controlay PC Receiver**](https://github.com/Noyarx/controlay) on your Windows machine.
 
 ## Controller Compatibility
 
@@ -25,7 +25,7 @@ This is a standard Android project built with Kotlin and Gradle.
 1. **Prerequisites:** Ensure you have the latest version of [Android Studio](https://developer.android.com/studio) installed.
 2. **Clone the repository:**
    ```bash
-   git clone https://github.com/arounre/controlay-android.git
+   git clone https://github.com/Noyarx/controlay-android.git
    ```
 3. **Open the project:** Launch Android Studio, select **Open**, and navigate to the cloned `controlay-android` directory.
 4. **Sync and Build:** Allow Gradle to automatically sync the project dependencies. Once finished, you can build the APK via `Build > Build Bundle(s) / APK(s) > Build APK(s)`, or run it directly on a connected device/emulator by clicking the **Run** button.

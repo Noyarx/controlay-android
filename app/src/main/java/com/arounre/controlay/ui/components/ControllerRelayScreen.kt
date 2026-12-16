@@ -53,6 +53,8 @@ fun ControllerRelayScreen(viewModel: ControllerViewModel) {
     val playerSlotInfo by viewModel.playerSlotInfo.collectAsState()
     val discoveredServers by viewModel.discoveredServers.collectAsState()
     val uiState by viewModel.uiState.collectAsState()
+    val touchpadUiState by viewModel.touchpadUiState.collectAsState()
+    val touchpadCaptureRequested by viewModel.isTouchpadCaptureRequested.collectAsState()
 
     var showAboutDialog by remember { mutableStateOf(false) }
 
@@ -166,6 +168,11 @@ fun ControllerRelayScreen(viewModel: ControllerViewModel) {
                         onDimModeClick = { viewModel.setDimMode(true) }
                     )
 
+                    TouchpadSettingsCard(
+                        state = touchpadUiState,
+                        onEnabledChange = viewModel::setTouchpadRelayEnabled
+                    )
+
                     Spacer(modifier = Modifier.height(16.dp))
                 }
 
@@ -205,5 +212,16 @@ fun ControllerRelayScreen(viewModel: ControllerViewModel) {
                 }
             }
         }
+
+        // Kept at 1 dp so it never steals touch input from the UI while still owning
+        // window-wide pointer capture (capture ignores the view bounds).
+        TouchpadCaptureHost(
+            enabled = touchpadCaptureRequested,
+            onPointerEvent = viewModel::handleTouchpadPointerEvent,
+            onCaptureChanged = viewModel::onTouchpadCaptureChanged,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .size(1.dp)
+        )
     }
 }

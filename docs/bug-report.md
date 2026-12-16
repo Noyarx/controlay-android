@@ -1,13 +1,13 @@
 # Controlay Android — Bug Report and Fix Log
 
-**Date:** 2026-12-15  
+**Date:** 2026-12-15 (updated 2026-12-16 for the touchpad pass)  
 **Scope:** Code review of the Android relay app, with focus on input handling, UDP relay lifecycle, discovery, and readiness for DS4 touchpad support.  
 **Note:** No code was changed during the initial review. This document records each issue, the suggested solution, priority, and the implementation status.
 
 ## Verification
 
 - `:app:compileDebugKotlin` — **passed**
-- `:app:testDebugUnitTest` — **passed** (existing template test only)
+- `:app:testDebugUnitTest` — **passed** (`RelaySerializerTest` 4 tests + existing template test)
 
 **Files changed in this pass:**
 - `app/src/main/java/com/arounre/controlay/data/network/DiscoveryClient.kt`
@@ -16,6 +16,17 @@
 - `app/src/main/java/com/arounre/controlay/ui/ControllerViewModel.kt`
 - `app/src/main/java/com/arounre/controlay/ui/manager/ControllerHardwareManager.kt`
 - `docs/bug-report.md`
+
+**Touchpad pass additions (2026-12-16):**
+- `app/src/main/java/com/arounre/controlay/input/TouchpadInputProcessor.kt`
+- `app/src/main/java/com/arounre/controlay/ui/components/TouchpadCaptureView.kt`
+- `app/src/main/java/com/arounre/controlay/ui/components/TouchpadCaptureHost.kt`
+- `app/src/main/java/com/arounre/controlay/ui/components/TouchpadSettingsCard.kt`
+- `app/src/main/java/com/arounre/controlay/data/model/RelayPayload.kt`, `PacketConfig.kt`, `RelaySerializer.kt`
+- `app/src/main/java/com/arounre/controlay/data/preferences/UserPreferences.kt`
+- `app/src/main/java/com/arounre/controlay/ui/components/ControllerRelayScreen.kt`
+- `app/src/test/java/com/arounre/controlay/data/serialization/RelaySerializerTest.kt`
+- `docs/touchpad-mapping-plan.md`
 
 ## Priority and status legend
 
@@ -38,8 +49,8 @@
 |---|---|---|---|
 | BUG-01 | Discovery listener cleanup can close a newly started socket | High | Fixed |
 | BUG-02 | `UdpRelayClient` shared state is unsynchronized and can NPE during stop/start | High | Fixed |
-| BUG-03 | State is only sent on change; a lost UDP packet leaves stale state | Medium | Deferred |
-| BUG-04 | DS4 touchpad pointer events never reach the relay pipeline | High (feature) | Deferred |
+| BUG-03 | State is only sent on change; a lost UDP packet leaves stale state | Medium | Deferred (touchpad hold now heartbeats) |
+| BUG-04 | DS4 touchpad pointer events never reach the relay pipeline | High (feature) | Fixed (click only) |
 | BUG-05 | Analog triggers on `AXIS_BRAKE`/`AXIS_GAS` can be overridden by digital L2/R2 fallback | High | Fixed |
 | BUG-06 | Analog deadzone is applied to trigger axes | Medium | Fixed |
 | BUG-07 | Ghost-D-pad heuristic can suppress real D-pad presses | Medium | Deferred |
@@ -49,11 +60,12 @@
 | BUG-11 | Unknown/negative controller battery capacity can produce invalid percentages | Low | Fixed |
 | BUG-12 | Redundant battery polling and redundant discovery restart during `onCleared` | Low | Partially fixed |
 | BUG-13 | Scan-mode readiness does not validate the selected server's IP/port | Medium | Fixed |
-| BUG-14 | Touchpad input may conflict with Compose touch handling | Medium (feature) | Deferred |
+| BUG-14 | Touchpad input may conflict with Compose touch handling | Medium (feature) | Fixed (pointer capture, no touch dispatch) |
 | BUG-15 | Discovery JSON is decoded with the platform default charset | Low | Fixed |
 | BUG-16 | Persisted slot mapping is not validated when loaded | Low | Deferred |
 | BUG-17 | Gson dependency is declared but unused | Low | Deferred |
-| BUG-18 | Only template tests exist; no tests cover serialization or input logic | Low | Deferred |
+| BUG-18 | Only template tests exist; no tests cover serialization or input logic | Low | Partially fixed |
+| BUG-19 | Touchpad heartbeat keeps re-asserting a released click | High (feature) | Fixed |
 
 ---
 
@@ -104,7 +116,7 @@ If discovery was stopped and restarted quickly, the old listener's `finally` cou
 
 **Priority:** Medium — behavior depends on UDP reliability and receiver lifecycle.
 
-**Implementation:** Deferred. This changes network traffic and may need a matching receiver-side decision; it should be handled together with the touchpad protocol work.
+**Implementation:** Deferred for general input. This changes network traffic and may need a matching receiver-side decision. The touchpad hold path does send a 1 Hz heartbeat while the click is held (see BUG-04), but ordinary button/stick state still relies on change-driven sends and the receiver timeout.
 
 ---
 
@@ -131,7 +143,7 @@ DS4 touchpad pointer input normally arrives as touch/pointer events and may be e
 
 **Priority:** High for the fork's feature goal.
 
-**Implementation:** Deferred to the implementation plan. The current review confirms the architectural gaps above.
+**Implementation:** Fixed for the MVP1 scope (click/hold only). Pointer events are captured with `View.requestPointerCapture` from a dedicated focusable view, filtered to `SOURCE_TOUCHPAD`, mapped to `BUTTON_PRIMARY`, and appended to the state packet as a 15th byte (flag `0x01`). See `docs/touchpad-mapping-plan.md` §6.9 and §13. Absolute coordinates, swipes, and secondary buttons remain out of scope.
 
 ---
 
@@ -271,7 +283,7 @@ DS4 touchpad pointer input normally arrives as touch/pointer events and may be e
 
 **Priority:** Medium for the feature; no current defect until touchpad support is added.
 
-**Implementation:** Deferred to the touchpad plan.
+**Implementation:** Fixed for MVP1. Touchpad events do not pass through `dispatchTouchEvent` or Compose gestures: they are read from captured pointer events on a 1 dp view, so Compose scroll and the dim-mode double-tap gesture keep working. `ACTION_DOWN`/`ACTION_UP` (finger contact) are ignored; only `BUTTON_PRIMARY` press/release is tracked. Hardware validation of the dim-mode gesture with capture active is still pending.
 
 ---
 
@@ -327,4 +339,18 @@ DS4 touchpad pointer input normally arrives as touch/pointer events and may be e
 
 **Priority:** Low now, higher as touchpad work lands.
 
-**Implementation:** Deferred. Recommended before/alongside the touchpad protocol change.
+**Implementation:** Partially fixed. `RelaySerializerTest` now covers the 15-byte layout, unchanged base bytes, and the touchpad flag. Slot merging, trigger logic, discovery, and the relay lifecycle remain untested.
+
+---
+
+## BUG-19 — Touchpad heartbeat keeps re-asserting a released click
+
+**Location:** `app/src/main/java/com/arounre/controlay/ui/ControllerViewModel.kt` (`launchSlotPipeline`, heartbeat block)
+
+**Problem:** The 1 Hz heartbeat was started from `touchpadClick.filter { it.slotId == localSlotId && it.held }` with an unbounded `while (true)` loop inside `collectLatest`. The filter drops the `held = false` emission, so `collectLatest` never sees the release and the loop keeps running for the rest of the relay session. After the release packet, the heartbeat sent `touchpadClick = true` again roughly once per second, producing a phantom touchpad press on the PC that toggled with normal gameplay (each real state change sent `false`, the next heartbeat re-sent `true`). The heartbeat also copied the current controller state, so phantom presses carried whatever buttons/sticks were active.
+
+**Suggested solution:** Drive the heartbeat from the hold state including the release emission, so `collectLatest` cancels the loop on release instead of relying on an external break.
+
+**Priority:** High (feature). The relaunched MVP1 touchpad path would otherwise leave the virtual touchpad pressed.
+
+**Implementation:** Fixed. `slotTouchpadClick` now maps every `touchpadClick` value to `slotId == localSlotId && held` and the heartbeat loop is `while (held)`, so the `false` emission cancels the running loop (`collectLatest`) and a new `while (false)` block exits immediately. The 40 ms minimum pulse, the 1 s interval, the `CONFLATED` per-slot channel, the release frames from the normal state stream, and the receiver are unchanged. Because click updates and the heartbeat run on the same main-dispatcher pipeline, a canceled tick cannot enqueue a `true` frame after the release frame. See `docs/touchpad-heartbeat-handoff.md` §10.

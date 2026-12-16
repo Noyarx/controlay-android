@@ -25,7 +25,12 @@ data class SlotDevice(val id: Int, val halfType: DeviceHalf, val name: String)
 class ControllerInputProcessor {
     private val TAG = "InputProcessor"
 
-    class PhysicalDeviceState(val deviceId: Int, val name: String) {
+    class PhysicalDeviceState(
+        val deviceId: Int,
+        val name: String,
+        val vendorId: Int = 0,
+        val productId: Int = 0
+    ) {
         var buttonsMask: Int = 0
         var axisX: Float = 0f
         var axisY: Float = 0f
@@ -82,7 +87,12 @@ class ControllerInputProcessor {
         val rawName = device?.name ?: "Unknown Controller"
         val lowerName = rawName.lowercase()
 
-        val state = PhysicalDeviceState(deviceId, rawName)
+        val state = PhysicalDeviceState(
+            deviceId = deviceId,
+            name = rawName,
+            vendorId = device?.vendorId ?: 0,
+            productId = device?.productId ?: 0
+        )
 
         state.halfType = when {
             lowerName.contains("(l)") || lowerName.contains("left") -> DeviceHalf.LEFT
@@ -127,6 +137,28 @@ class ControllerInputProcessor {
             .mapNotNull { (id, _) ->
                 physicalStates[id]?.let { SlotDevice(id, it.halfType, it.name) }
             }
+    }
+
+    /**
+     * Resolves a pointer device to the player slot that owns the matching gamepad.
+     * Falls back to the only active slot when vendor/product matching is unavailable.
+     */
+    fun resolveSlotForPointerDevice(vendorId: Int, productId: Int): Int? {
+        if (vendorId != 0 || productId != 0) {
+            val matchingSlots = deviceToSlotMap.entries
+                .filter { (deviceId, _) ->
+                    physicalStates[deviceId]?.let {
+                        it.vendorId == vendorId && it.productId == productId
+                    } == true
+                }
+                .map { it.value }
+                .distinct()
+
+            if (matchingSlots.size == 1) return matchingSlots.single()
+            if (matchingSlots.isNotEmpty()) return null
+        }
+
+        return deviceToSlotMap.values.distinct().singleOrNull()
     }
 
     fun processKeyEvent(event: KeyEvent): Boolean {
